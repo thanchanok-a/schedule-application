@@ -10,13 +10,13 @@ export default function Manager(p) {
   const [staffEdit, setStaffEdit] = useState(null)
   const shiftIds = new Set(data.shifts.map(s => s.id))
   const pending = data.requests.filter(r => r.status === 'pending' && shiftIds.has(r.shift_id))
-  const tabs = [['schedule', 'Schedule'], ['requests', 'Pick-up requests', pending.length], ['staff', 'Staff'], ['send', 'Send schedule']]
+  const tabs = [['schedule', 'Schedule'], ['pickup', 'Pick-up shifts', pending.length], ['staff', 'Staff'], ['send', 'Send schedule']]
   const t = tabs.some(x => x[0] === tab) ? tab : 'schedule'
   const ctx = { ...p, setShiftEdit, setStaffEdit, pending }
   return <>
     <Tabs tabs={tabs} tab={t} setTab={setTab} />
     {t === 'schedule' && <Schedule {...ctx} />}
-    {t === 'requests' && <Requests {...ctx} />}
+    {t === 'pickup' && <><Schedule {...ctx} pickup /><Requests {...ctx} /></>}
     {t === 'staff' && <StaffList {...ctx} />}
     {t === 'send' && <Send {...ctx} />}
     <Modal open={!!shiftEdit} onClose={() => setShiftEdit(null)}><ShiftForm {...ctx} shift={shiftEdit} close={() => setShiftEdit(null)} /></Modal>
@@ -24,11 +24,10 @@ export default function Manager(p) {
   </>
 }
 
-function Schedule({ data, weekStart, setWeekStart, setShiftEdit, run, pending }) {
+function Schedule({ data, weekStart, setWeekStart, setShiftEdit, run, pending, pickup }) {
   const w = weekDays(weekStart)
   const wk = data.shifts.filter(s => s.day >= w[0] && s.day <= w[6])
   const [sure, setSure] = useState(false)
-  const total = wk.reduce((a, s) => a + hrs(s), 0)
   const add = (day, staff_id) => setShiftEdit({ day, start_time: '09:00', end_time: '17:00', staff_id: staff_id || null, position: data.staff.find(x => x.id === staff_id)?.position || '', note: '' })
   const Chip = ({ s }) => {
     const n = pending.filter(r => r.shift_id === s.id).length
@@ -50,18 +49,26 @@ function Schedule({ data, weekStart, setWeekStart, setShiftEdit, run, pending })
   }
   return <>
     <WeekBar weekStart={weekStart} setWeekStart={setWeekStart} />
-    <div className="row stats">
-      <Stat n={wk.length} label="shifts this week" />
-      <Stat n={wk.filter(s => !s.staff_id).length} label="open to pick up" hot />
-      <Stat n={fmtH(total)} label="total hours" />
-      <div className="row push"><button onClick={copy}>{sure ? 'Tap again to copy' : 'Copy last week’s shifts here'}</button><button className="pri" onClick={() => add(w[0], null)}>+ Add shift</button></div>
-    </div>
-    {data.staff.length < 2 && <div className="note">Start by adding your staff in the <b>Staff</b> tab. Shifts with nobody on them go in the red “Open shifts” row, and staff can ask to pick them up.</div>}
-    <div className="scroll"><table className="grid"><thead><tr><th>Staff</th>{w.map(d => <th key={d} className={d === today() ? 'today' : ''}>{dLabel(d)}</th>)}</tr></thead>
+    {pickup ? <>
+      <div className="row stats">
+        <Stat n={wk.filter(s => !s.staff_id).length} label="open shifts this week" hot />
+        <Stat n={pending.length} label="requests waiting" />
+        <div className="row push"><button className="pri" onClick={() => add(w[0], null)}>+ Add open shift</button></div>
+      </div>
+      <div className="note">Shifts here have nobody on them yet. Staff see them in their <b>Pick up shifts</b> tab and can ask for them. Approve a request below to give them the shift, and it moves to the Schedule tab.</div>
+    </> : <>
+      <div className="row stats">
+        <Stat n={wk.filter(s => s.staff_id).length} label="shifts this week" />
+        <Stat n={fmtH(wk.filter(s => s.staff_id).reduce((a, s) => a + hrs(s), 0))} label="total hours" />
+        <div className="row push"><button onClick={copy}>{sure ? 'Tap again to copy' : 'Copy last week’s shifts here'}</button><button className="pri" onClick={() => add(w[0], data.staff[0]?.id)}>+ Add shift</button></div>
+      </div>
+      {data.staff.length < 2 && <div className="note">Start by adding your staff in the <b>Staff</b> tab. Shifts that nobody is on yet go in the <b>Pick-up shifts</b> tab, where staff can ask to pick them up.</div>}
+    </>}
+    <div className="scroll"><table className="grid"><thead><tr><th>{pickup ? '' : 'Staff'}</th>{w.map(d => <th key={d} className={d === today() ? 'today' : ''}>{dLabel(d)}</th>)}</tr></thead>
       <tbody>
-        <Row id={null} name="Open shifts" sub="Anyone can ask" cls="open" />
-        {data.staff.map(s => { const h = wk.filter(x => x.staff_id === s.id).reduce((a, x) => a + hrs(x), 0); return <Row key={s.id} id={s.id} name={s.name} sub={(s.position || '') + (h ? ' · ' + fmtH(h) + ' hrs' : '')} /> })}
+        {pickup ? <Row id={null} name="Open shifts" sub="Anyone can ask" cls="open" /> : data.staff.map(s => { const h = wk.filter(x => x.staff_id === s.id).reduce((a, x) => a + hrs(x), 0); return <Row key={s.id} id={s.id} name={s.name} sub={(s.position || '') + (h ? ' · ' + fmtH(h) + ' hrs' : '')} /> })}
       </tbody></table></div>
+    {pickup && <div className="gapb" />}
   </>
 }
 
@@ -89,7 +96,6 @@ function Requests({ data, run, pending, setShiftEdit }) {
   const byId = Object.fromEntries(data.shifts.map(s => [s.id, s]))
   const name = id => data.staff.find(s => s.id === id)?.name || 'Someone'
   const done = data.requests.filter(r => r.status !== 'pending' && byId[r.shift_id]).slice(0, 20)
-  const open = data.shifts.filter(s => !s.staff_id && s.day >= today())
   const Card = ({ r }) => { const s = byId[r.shift_id]; return <div className={'card' + (r.status === 'pending' ? ' hot' : '')}>
     <div className="row between"><h3>{name(r.staff_id)}</h3><Status s={r.status} mgr /></div>
     <div>wants <b>{dLabel(s.day)}, {span(s)}</b> {s.position}</div>
@@ -98,11 +104,9 @@ function Requests({ data, run, pending, setShiftEdit }) {
   return <div className="cols">
     <section><h2>Waiting for approval</h2>
       {pending.length ? <div className="cards">{pending.map(r => <Card key={r.id} r={r} />)}</div> : <p className="empty">No requests right now. When staff ask for an open shift, it shows up here.</p>}
-      {done.length > 0 && <><h2 className="gap">Recent decisions</h2><div className="cards">{done.map(r => <Card key={r.id} r={r} />)}</div></>}
     </section>
-    <section><h2>Open shifts</h2>
-      {open.length ? <div className="mylist">{open.map(s => <div className="myshift" key={s.id}><DayBox d={s.day} /><div><b>{span(s)}</b> {s.position}<div className="meta">{pending.filter(r => r.shift_id === s.id).length} request(s)</div></div><button onClick={() => setShiftEdit(s)}>Edit</button></div>)}</div>
-        : <p className="empty">No open shifts. In the Schedule tab, add a shift in the “Open shifts” row.</p>}
+    <section><h2>Recent decisions</h2>
+      {done.length ? <div className="cards">{done.map(r => <Card key={r.id} r={r} />)}</div> : <p className="empty">Approved and declined requests show up here.</p>}
     </section>
   </div>
 }
