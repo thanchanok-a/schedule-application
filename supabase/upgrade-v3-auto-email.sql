@@ -32,7 +32,8 @@ select cron.schedule('send-schedule-emails', '*/5 * * * *', $$
   select net.http_post(
     url := 'https://PROJECT_REF.supabase.co/functions/v1/send-schedule',
     body := '{"type":"cron"}'::jsonb,
-    headers := '{"Content-Type":"application/json"}'::jsonb
+    headers := '{"Content-Type":"application/json"}'::jsonb,
+    timeout_milliseconds := 60000
   )
 $$);
 
