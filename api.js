@@ -1,7 +1,20 @@
 import { sb } from './supabase'
 import { ymd, addDays } from './util'
 
-const ok = ({ data, error }) => { if (error) throw new Error(error.message); return data }
+const ok = ({ data, error }) => { if (error) throw new Error(friendly(error.message)); return data }
+const friendly = m =>
+  /relation .* does not exist|could not find the table/i.test(m) ? 'The database needs the v2 upgrade. Run supabase/upgrade-v2.sql in Supabase (see README).'
+  : /duplicate key|unique/i.test(m) ? 'You already asked for this one.'
+  : /row-level security/i.test(m) ? 'You don’t have permission to do that.'
+  : m
+
+// Settings may not exist yet on databases that haven't run the v2 upgrade. Fall back to defaults.
+export const DEFAULT_SETTINGS = {
+  name: 'Our Restaurant', ot_hours: 40,
+  presets: [{ label: 'Morning', start: '07:00', end: '15:00' }, { label: 'Lunch', start: '10:30', end: '15:00' }, { label: 'Dinner', start: '16:00', end: '22:00' }, { label: 'Close', start: '17:00', end: '23:30' }],
+  positions: ['Server', 'Cook', 'Host', 'Bartender', 'Dishwasher', 'Manager'],
+}
+const soft = async (q, fallback) => { const { data, error } = await q; if (error) { console.warn(error.message); return fallback } return data }
 
 export const api = {
   me: async () => ok(await sb.rpc('my_staff_id')),
@@ -9,7 +22,12 @@ export const api = {
   staff: async () => ok(await sb.from('staff').select('*').eq('active', true).order('name')),
   contacts: async () => ok(await sb.from('staff_contacts').select('*')),
   shifts: async (from, to) => ok(await sb.from('shifts').select('*').gte('day', from).lte('day', to).order('day').order('start_time')),
-  requests: async () => ok(await sb.from('pickup_requests').select('*').order('created_at', { ascending: false }).limit(200)),
+  requests: async () => ok(await sb.from('pickup_requests').select('*').order('created_at', { ascending: false }).limit(300)),
+  settings: async () => ({ ...DEFAULT_SETTINGS, ...(await soft(sb.from('settings').select('*').eq('id', 1).maybeSingle(), null) || {}) }),
+  published: async () => (await soft(sb.from('published_weeks').select('*'), [])).map(x => x.week_start),
+  timeOff: async () => soft(sb.from('time_off').select('*').gte('end_day', ymd(addDays(new Date(), -60))).order('start_day'), []),
+
+  saveSettings: async s => ok(await sb.from('settings').upsert({ id: 1, name: s.name, ot_hours: Number(s.ot_hours) || 40, presets: s.presets, positions: s.positions })),
 
   saveShift: async s => {
     const row = { day: s.day, start_time: s.start_time, end_time: s.end_time, position: s.position || '', staff_id: s.staff_id || null, note: s.note || '' }
@@ -22,13 +40,19 @@ export const api = {
     ok(await sb.from('shifts').insert(prev.map(s => ({ day: ymd(addDays(new Date(s.day + 'T00:00'), 7)), start_time: s.start_time, end_time: s.end_time, position: s.position, staff_id: s.staff_id, note: s.note }))))
     return prev.length
   },
+  clearWeek: async start => ok(await sb.from('shifts').delete().gte('day', ymd(start)).lte('day', ymd(addDays(start, 6)))),
+  publish: async start => ok(await sb.from('published_weeks').upsert({ week_start: ymd(start), published_at: new Date().toISOString() })),
+  unpublish: async start => ok(await sb.from('published_weeks').delete().eq('week_start', ymd(start))),
 
   saveStaff: async (p) => {
-    const row = { name: p.name, position: p.position || '', role: p.role || 'staff' }
+    const row = { name: p.name.trim(), position: p.position || '', role: p.role || 'staff' }
     let id = p.id
     if (id) ok(await sb.from('staff').update(row).eq('id', id))
     else id = ok(await sb.from('staff').insert(row).select('id').single()).id
-    ok(await sb.from('staff_contacts').upsert({ staff_id: id, email: p.email ? p.email.trim().toLowerCase() : null, phone: p.phone || '', line_id: p.line_id || '' }))
+    const contact = { staff_id: id, email: p.email ? p.email.trim().toLowerCase() : null, phone: p.phone || '', line_id: p.line_id || '' }
+    const withWage = { ...contact, wage: Number(p.wage) || 0 }
+    const r = await sb.from('staff_contacts').upsert(withWage)
+    if (r.error && /wage/.test(r.error.message)) ok(await sb.from('staff_contacts').upsert(contact)); else ok(r)
     return id
   },
   removeStaff: async id => {
@@ -37,10 +61,14 @@ export const api = {
     ok(await sb.from('staff_contacts').delete().eq('staff_id', id))
   },
 
-  ask: async (shift_id, staff_id) => ok(await sb.from('pickup_requests').insert({ shift_id, staff_id })),
+  ask: async (shift_id, staff_id, kind = 'pickup') => ok(await sb.from('pickup_requests').insert(kind === 'pickup' ? { shift_id, staff_id } : { shift_id, staff_id, kind })),
   cancel: async id => ok(await sb.from('pickup_requests').delete().eq('id', id)),
   approve: async id => ok(await sb.rpc('approve_request', { req: id })),
   decline: async id => ok(await sb.from('pickup_requests').update({ status: 'declined' }).eq('id', id)),
+
+  askOff: async (staff_id, start_day, end_day, reason) => ok(await sb.from('time_off').insert({ staff_id, start_day, end_day, reason: reason || '' })),
+  setOff: async (id, status) => ok(await sb.from('time_off').update({ status }).eq('id', id)),
+  cancelOff: async id => ok(await sb.from('time_off').delete().eq('id', id)),
 
   emailSchedules: async (weekStart, staffIds) => {
     const { data, error } = await sb.functions.invoke('send-schedule', { body: { weekStart, staffIds } })
@@ -49,12 +77,11 @@ export const api = {
   },
 }
 
-// Calls onChange whenever shifts, requests or staff change anywhere.
+// Calls onChange whenever anything changes anywhere.
 export function watch(onChange) {
   const ch = sb.channel('changes')
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'shifts' }, onChange)
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'pickup_requests' }, onChange)
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'staff' }, onChange)
-    .subscribe()
+  for (const t of ['shifts', 'pickup_requests', 'staff', 'time_off', 'published_weeks', 'settings'])
+    ch.on('postgres_changes', { event: '*', schema: 'public', table: t }, onChange)
+  ch.subscribe()
   return () => sb.removeChannel(ch)
 }
