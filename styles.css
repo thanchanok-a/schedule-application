@@ -190,6 +190,11 @@ dialog .form{padding:20px 22px}
 .presetrows{display:grid;gap:8px;margin-bottom:10px}
 .presetrow{display:grid;grid-template-columns:1.4fr 1fr 1fr auto;gap:8px;align-items:center}
 .msgcard{gap:10px}
+.gapt{margin-top:18px}
+.autorow{display:grid;gap:8px;padding:12px 0;border-top:1px solid var(--line2)}
+.autorow select,.autorow input[type=time],.autorow input[type=datetime-local]{width:auto}
+label.check{display:flex;align-items:center;gap:10px;font-size:14px;color:var(--ink);font-weight:500}
+label.check input{width:18px;height:18px;min-height:0}
 pre.msg{white-space:pre-wrap;font:13px/1.5 var(--font);background:var(--soft);border-radius:9px;padding:10px 12px;margin:0;max-height:96px;overflow:hidden;cursor:pointer;color:var(--ink2);-webkit-mask-image:linear-gradient(#000 70%,transparent)}
 pre.msg.open{max-height:none;-webkit-mask-image:none}
 

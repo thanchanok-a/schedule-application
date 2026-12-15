@@ -39,6 +39,10 @@ export const api = {
   published: async () => (await soft(sb.from('published_weeks').select('*'), [])).map(x => x.week_start),
   timeOff: async () => soft(sb.from('time_off').select('*').gte('end_day', ymd(addDays(new Date(), -60))).order('start_day'), []),
 
+  jobs: async () => soft(sb.from('email_jobs').select('*').order('send_at', { ascending: false }).limit(20), []),
+  saveAuto: async s => ok(await sb.from('settings').update({ auto_send: !!s.auto_send, auto_day: Number(s.auto_day), auto_time: s.auto_time, timezone: s.timezone }).eq('id', 1)),
+  scheduleSend: async (kind, week_start, send_at) => ok(await sb.from('email_jobs').insert({ kind, week_start: kind === 'schedule' ? week_start : null, send_at })),
+  cancelJob: async id => ok(await sb.from('email_jobs').delete().eq('id', id)),
   saveSettings: async s => ok(await sb.from('settings').upsert({ id: 1, name: s.name, ot_hours: Number(s.ot_hours) || 40, presets: s.presets, positions: s.positions })),
 
   saveShift: async s => {
@@ -90,7 +94,7 @@ export const api = {
 // Calls onChange whenever anything changes anywhere.
 export function watch(onChange) {
   const ch = sb.channel('changes')
-  for (const t of ['shifts', 'pickup_requests', 'staff', 'time_off', 'published_weeks', 'settings'])
+  for (const t of ['shifts', 'pickup_requests', 'staff', 'time_off', 'published_weeks', 'settings', 'email_jobs'])
     ch.on('postgres_changes', { event: '*', schema: 'public', table: t }, onChange)
   ch.subscribe()
   return () => sb.removeChannel(ch)

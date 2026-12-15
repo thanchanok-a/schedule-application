@@ -22,7 +22,7 @@ function usePage(def) {
   return [page, go]
 }
 
-const EMPTY = { staff: [], contacts: [], shifts: [], requests: [], timeOff: [], published: [], settings: DEFAULT_SETTINGS }
+const EMPTY = { staff: [], contacts: [], shifts: [], requests: [], timeOff: [], published: [], jobs: [], settings: DEFAULT_SETTINGS }
 
 export default function App() {
   const [session, setSession] = useState(undefined)
@@ -53,11 +53,11 @@ export default function App() {
     const start = weekStart < new Date() ? weekStart : new Date()
     const from = ymd(addDays(start, -14)), to = ymd(addDays(weekStart > new Date() ? weekStart : new Date(), 63))
     try {
-      const [staff, shifts, requests, contacts, settings, published, timeOff] = await Promise.all([api.staff(), api.shifts(from, to), api.requests(), api.contacts(), api.settings(), api.published(), api.timeOff()])
-      setData({ staff, shifts, requests, contacts, settings, published, timeOff })
+      const [staff, shifts, requests, contacts, settings, published, timeOff, jobs] = await Promise.all([api.staff(), api.shifts(from, to), api.requests(), api.contacts(), api.settings(), api.published(), api.timeOff(), isMgr ? api.jobs() : []])
+      setData({ staff, shifts, requests, contacts, settings, published, timeOff, jobs })
       setLoaded(true)
     } catch (e) { setToast('Could not load: ' + e.message) }
-  }, [me, weekStart])
+  }, [me, weekStart, isMgr])
 
   // Reload on any change, but batch bursts (e.g. copying a week fires many events).
   const timer = useRef()

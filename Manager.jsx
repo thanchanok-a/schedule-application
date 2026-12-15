@@ -337,10 +337,56 @@ function Send({ data, weekStart, setWeekStart, setToast, run, contact, byId, w, 
         </div>
       </section>
     </div>
+    <AutoSend key={`${data.settings.auto_send}-${data.settings.auto_day}-${data.settings.auto_time}`} data={data} run={run} w={w} isPub={isPub} weekStart={weekStart} />
     <h2 className="h2gap">One message per person <span className="meta">({working.length} working this week)</span></h2>
     <p className="meta">Each button opens your email, text or LINE app with the message filled in. You press Send there.</p>
     <div className="cards">{data.staff.map(s => <Msg key={s.id} person={s} c={contact[s.id] || {}} text={personMessage(s, data.shifts, weekStart, place)} setToast={setToast} place={place} />)}</div>
   </>
+}
+
+const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+const myTz = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC' } catch { return 'UTC' } }
+const when = iso => new Date(iso).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+const localInput = d => { const x = new Date(d.getTime() - d.getTimezoneOffset() * 60000); return x.toISOString().slice(0, 16) }
+
+// Weekly automatic email, plus one-time sends at a date and time.
+function AutoSend({ data, run, w, isPub, weekStart }) {
+  const s = data.settings
+  const [f, setF] = useState(() => ({ auto_send: !!s.auto_send, auto_day: s.auto_day ?? 0, auto_time: s.auto_time || '18:00' }))
+  const [at, setAt] = useState(() => { const d = new Date(); d.setHours(d.getHours() + 1, 0, 0, 0); return localInput(d) })
+  const [kind, setKind] = useState('schedule')
+  const tz = myTz()
+  const changed = f.auto_send !== !!s.auto_send || Number(f.auto_day) !== Number(s.auto_day ?? 0) || f.auto_time !== (s.auto_time || '18:00') || (f.auto_send && s.timezone !== tz)
+  const jobs = data.jobs || []
+  return <section className="card gapt">
+    <div className="card-h"><h2>Send automatically</h2>{s.auto_send && <span className="pill st-approved">On</span>}</div>
+    <div className="autorow">
+      <label className="check"><input type="checkbox" checked={f.auto_send} onChange={e => setF({ ...f, auto_send: e.target.checked })} />Every week, email everyone their schedule for the next week</label>
+      <div className="row">
+        <select aria-label="Day" value={f.auto_day} onChange={e => setF({ ...f, auto_day: e.target.value })} disabled={!f.auto_send}>{DAYS.map((d, i) => <option key={d} value={i}>{d}</option>)}</select>
+        <input aria-label="Time" type="time" value={f.auto_time} onChange={e => setF({ ...f, auto_time: e.target.value })} disabled={!f.auto_send} />
+        <button className="pri" disabled={!changed} onClick={() => run(() => api.saveAuto({ ...f, timezone: tz }), f.auto_send ? `Saved. Emails go out every ${DAYS[f.auto_day]} at ${f.auto_time}.` : 'Automatic emails turned off')}>Save</button>
+      </div>
+      <p className="meta">Times are in your time zone ({tz}). Only a published week is sent, so publish it before then.{s.last_auto_result ? ` Last time: ${s.last_auto_result}.` : ''}</p>
+    </div>
+    <div className="autorow">
+      <b>Or send once at a date and time</b>
+      <div className="row">
+        <select aria-label="What to send" value={kind} onChange={e => setKind(e.target.value)}>
+          <option value="schedule">Schedule for {short(w[0])} – {short(w[6])}</option>
+          <option value="open">Open shifts list</option>
+        </select>
+        <input aria-label="Send at" type="datetime-local" value={at} onChange={e => setAt(e.target.value)} />
+        <button onClick={() => { const d = new Date(at); if (!(d > new Date())) return run(async () => { throw new Error('Pick a time in the future') }); run(() => api.scheduleSend(kind, w[0], d.toISOString()), `Scheduled for ${when(d.toISOString())}`) }}><Icon n="clock" s={16} />Schedule</button>
+      </div>
+      {kind === 'schedule' && !isPub(weekStart) && <p className="warnline"><Icon n="alert" s={14} />This week is still a draft. Staff get the email, but can't see the week in the app until you publish it.</p>}
+    </div>
+    {jobs.length > 0 && <div className="list">{jobs.map(j => <div key={j.id} className="li static">
+      <span className="li-ic"><Icon n="clock" s={16} /></span>
+      <div className="li-main"><b>{when(j.send_at)}</b><span className="meta">{j.kind === 'open' ? 'Open shifts list' : `Schedule for the week of ${short(j.week_start)}`}{j.result ? ' · ' + j.result : ''}</span></div>
+      {j.status === 'pending' ? <Confirm className="sm ghost" confirm="Tap again to cancel" onConfirm={() => run(() => api.cancelJob(j.id), 'Cancelled')}>Cancel</Confirm> : <span className={'pill ' + (j.status === 'sent' ? 'st-approved' : j.status === 'failed' ? 'st-drop' : 'st-pending')}>{j.status === 'sent' ? 'Sent' : j.status === 'failed' ? 'Failed' : 'Sending'}</span>}
+    </div>)}</div>}
+  </section>
 }
 
 function Msg({ person, c, text, setToast, place }) {
