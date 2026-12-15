@@ -34,6 +34,7 @@ function derive({ data, weekStart }) {
   return { w, wk, contact, byId, shiftById, pending, pendingOff, wage, cost, isPub, place: data.settings.name }
 }
 
+const emailedMsg = r => r.sent ? `Emailed ${r.sent} ${r.sent === 1 ? 'person' : 'people'}${r.failed ? `, ${r.failed} failed` : ''}${r.skipped ? `. ${r.skipped} have no email on the Team page` : ''}` : 'Nobody to email. Add emails on the Team page.'
 const greet = () => { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening' }
 
 /* ---------------- Dashboard ---------------- */
@@ -89,8 +90,9 @@ function Dashboard({ data, myName, byId, pending, pendingOff, cost, isPub, go, s
 }
 
 /* ---------------- Schedule ---------------- */
-function Schedule({ data, weekStart, setWeekStart, setShiftEdit, run, pending, w, wk, cost, wage, isPub, byId, place }) {
+function Schedule({ data, weekStart, setWeekStart, setShiftEdit, run, pending, w, wk, cost, wage, isPub, byId, place, setToast }) {
   const pub = isPub(weekStart)
+  const setToastMsg = r => setTimeout(() => setToast(emailedMsg(r)), 50)
   const ot = data.settings.ot_hours
   const add = (day, staff_id) => setShiftEdit({ day, start_time: '', end_time: '', staff_id: staff_id || null, position: data.staff.find(x => x.id === staff_id)?.position || '', note: '' })
   const warn = useMemo(() => Object.fromEntries(data.staff.map(s => [s.id, warnings(s.id, wk, data.timeOff, ot)])), [wk, data.timeOff, data.staff, ot])
@@ -120,9 +122,10 @@ function Schedule({ data, weekStart, setWeekStart, setShiftEdit, run, pending, w
   return <>
     <PageHead title="Schedule" sub={place + ' · week of ' + longDay(w[0])}>
       <button className="noprint" onClick={() => print()}><Icon n="print" />Print</button>
+      {pub && <Confirm className="noprint" confirm={`Email ${data.staff.length} people?`} onConfirm={() => run(async () => { const r = await api.emailSchedules(w[0]); setToastMsg(r) })}><Icon n="send" />Email staff</Confirm>}
       {pub
         ? <Confirm className="noprint" confirm="Tap again to hide from staff" onConfirm={() => run(() => api.unpublish(weekStart), 'Moved back to draft. Staff can’t see this week now.')}>Unpublish</Confirm>
-        : <button className="pri noprint" disabled={!wk.length} onClick={() => run(() => api.publish(weekStart), 'Published. Staff can now see this week.')}><Icon n="check" />Publish week</button>}
+        : <button className="pri noprint" disabled={!wk.length} onClick={() => run(() => api.publish(weekStart), 'Published. Staff can now see this week. Tap Email staff to send it to them.')}><Icon n="check" />Publish week</button>}
     </PageHead>
     <WeekBar weekStart={weekStart} setWeekStart={setWeekStart}>
       <span className={'pill ' + (pub ? 'st-approved' : 'st-draft')}>{pub ? 'Published' : 'Draft, staff can’t see it'}</span>
@@ -304,10 +307,11 @@ function Send({ data, weekStart, setWeekStart, setToast, run, contact, byId, w, 
     setBusy(true)
     await run(async () => {
       const r = await api.emailSchedules(w[0], data.staff.filter(s => contact[s.id]?.email).map(s => s.id))
-      setToast(`Emailed ${r.sent} people${r.failed ? `, ${r.failed} failed` : ''}`)
+      setTimeout(() => setToast(emailedMsg(r)), 50)
     })
     setBusy(false)
   }
+  const other = async (fn) => { setBusy(true); await run(async () => { const r = await fn(); setTimeout(() => setToast(emailedMsg(r)), 50) }); setBusy(false) }
   return <>
     <PageHead title="Send schedule" sub="Share the week by email, text or LINE." />
     <WeekBar weekStart={weekStart} setWeekStart={setWeekStart} />
@@ -315,8 +319,12 @@ function Send({ data, weekStart, setWeekStart, setToast, run, contact, byId, w, 
     <div className="cols">
       <section className="card">
         <div className="card-h"><h2>Email everyone automatically</h2></div>
-        <p className="meta">Sends each person their own shifts for {short(w[0])} – {short(w[6])}. Needs email sending set up once (README step 6).</p>
-        <div><button className="pri" disabled={busy} onClick={emailAll}><Icon n="send" />{busy ? 'Sending…' : `Email all ${data.staff.filter(s => contact[s.id]?.email).length} people`}</button></div>
+        <p className="meta">Sends each person their own shifts for {short(w[0])} – {short(w[6])}, from your Gmail. Open shifts can go to everyone too.</p>
+        <div className="row">
+          <button className="pri" disabled={busy} onClick={emailAll}><Icon n="send" />{busy ? 'Sending…' : `Email all ${data.staff.filter(s => contact[s.id]?.email).length} people`}</button>
+          {om && <Confirm confirm="Tap again to email everyone" onConfirm={() => other(api.emailOpen)}>Email open shifts</Confirm>}
+          <button className="ghost sm" disabled={busy} onClick={() => other(api.emailTest)}>Send me a test</button>
+        </div>
       </section>
       <section className="card">
         <div className="card-h"><h2>Post to your group chat</h2></div>

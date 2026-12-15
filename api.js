@@ -16,6 +16,18 @@ export const DEFAULT_SETTINGS = {
 }
 const soft = async (q, fallback) => { const { data, error } = await q; if (error) { console.warn(error.message); return fallback } return data }
 
+// Calls the send-schedule email function and turns its errors into readable messages.
+async function invoke(body) {
+  const { data, error } = await sb.functions.invoke('send-schedule', { body })
+  if (error) {
+    let msg = error.message
+    try { const j = await error.context.json(); if (j?.error) msg = j.error } catch { }
+    if (/Failed to send a request|not found|404/i.test(msg)) msg = 'Email sending isn’t set up yet (the send-schedule function is missing).'
+    throw new Error(msg)
+  }
+  return data
+}
+
 export const api = {
   me: async () => ok(await sb.rpc('my_staff_id')),
   isManager: async () => ok(await sb.rpc('is_manager')),
@@ -70,11 +82,9 @@ export const api = {
   setOff: async (id, status) => ok(await sb.from('time_off').update({ status }).eq('id', id)),
   cancelOff: async id => ok(await sb.from('time_off').delete().eq('id', id)),
 
-  emailSchedules: async (weekStart, staffIds) => {
-    const { data, error } = await sb.functions.invoke('send-schedule', { body: { weekStart, staffIds } })
-    if (error) throw new Error(error.message)
-    return data
-  },
+  emailSchedules: (weekStart, staffIds) => invoke({ type: 'schedule', weekStart, staffIds }),
+  emailOpen: () => invoke({ type: 'open' }),
+  emailTest: () => invoke({ type: 'test' }),
 }
 
 // Calls onChange whenever anything changes anywhere.
